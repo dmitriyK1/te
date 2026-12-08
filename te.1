@@ -61,13 +61,33 @@ press Ctrl-Q again to quit without saving.
 .Pp
 Other control keys, including Ctrl-C and Ctrl-Z, and Alt combinations
 are ignored.
+.Sh FILES
+.Bl -tag -width Ds
+.It Ar file Ns Pa .save
+If the terminal is closed
+.Pq Dv SIGHUP
+or
+.Nm
+is killed with
+.Dv SIGTERM
+while there are unsaved changes, the text is written here before
+.Nm
+exits.
+The file is readable only by its owner.
+An existing one is never overwritten:
+.Ar file Ns Pa .save.\& Ns Ar pid
+is used instead.
+.El
 .Sh EXIT STATUS
 .Nm
 exits 0 after Ctrl-Q,
 1 if
 .Ar file
-cannot be read, standard input is not a terminal or memory runs out
-while loading,
+cannot be read, standard input is not a terminal, memory runs out
+while loading, or it is stopped by
+.Dv SIGHUP
+or
+.Dv SIGTERM ,
 and 2 if it is not given exactly one argument.
 .Sh EXAMPLES
 Edit a shell profile:
@@ -87,7 +107,8 @@ Ctrl-Q was pressed with unsaved changes.
 The last character was not inserted; the rest of the text is intact.
 .El
 .Pp
-Errors that occur before the editor starts are written to standard error.
+Errors that occur before the editor starts, and where unsaved changes went
+when it is stopped by a signal, are written to standard error.
 .Sh SEE ALSO
 .Xr ed 1 ,
 .Xr vi 1
@@ -111,10 +132,6 @@ There is no undo, search or copy buffer; paste through the terminal.
 .Pp
 Wide characters such as CJK ideographs and emoji are counted as one
 column, so the cursor is misplaced on lines that contain them.
-.Pp
-Unsaved changes are lost if the terminal is closed.
-.Pp
-A new window size takes effect at the next key press.
 .Pp
 Over slow connections an escape sequence can arrive in pieces;
 its tail is then inserted as text.

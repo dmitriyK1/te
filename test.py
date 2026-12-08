@@ -3,11 +3,16 @@
 
 usage: python3 test.py [path/to/te]
 """
+import fcntl
+import glob
 import os
 import pty
+import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 
@@ -17,7 +22,10 @@ PGUP, PGDN, BS, ENTER, SAVE, QUIT = b'\x1b[5~', b'\x1b[6~', b'\x7f', b'\r', b'\x
 
 
 def run(path, *keys):
-    """Run te on path and type each key separately; return (exit code, terminal output, rusage)."""
+    """Run te on path and type each key separately, or call it with (pid, fd) if it is a function.
+
+    Return (exit code, terminal output, rusage).
+    """
     pid, fd = pty.fork()
     if pid == 0:
         os.execv(TE, [TE, path])
@@ -40,8 +48,11 @@ def run(path, *keys):
             break
         time.sleep(0.02)
     for k in keys:
-        for i in range(0, len(k), 512):  # the pty input queue is small
-            os.write(fd, k[i:i + 512])
+        if callable(k):
+            k(pid, fd)
+        else:
+            for i in range(0, len(k), 512):  # the pty input queue is small
+                os.write(fd, k[i:i + 512])
         time.sleep(0.05)  # let te handle and redraw each key on its own
     for _ in range(100):
         wpid, status, usage = os.wait4(pid, os.WNOHANG)
@@ -65,6 +76,14 @@ def read(p):
 def write(p, data):
     with open(p, 'wb') as f:
         f.write(data)
+
+
+def send(sig):
+    return lambda pid, fd: os.kill(pid, sig)
+
+
+def resize(rows, cols):  # the kernel then sends SIGWINCH to te
+    return lambda pid, fd: fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
 
 
 with tempfile.TemporaryDirectory() as d:
@@ -104,6 +123,22 @@ with tempfile.TemporaryDirectory() as d:
     write(f, b'a\x1b[31mb\n')
     code, out, _ = run(f, QUIT)
     assert code == 0 and b'a?[31mb' in out and b'\x1b[31m' not in out
+
+    # resizing the window redraws at once, without waiting for a key
+    code, out, _ = run(f, resize(10, 40), QUIT)
+    assert code == 0 and out.count(b'\x1b[?25h') == 2, out.count(b'\x1b[?25h')
+
+    # killed with unsaved changes (SIGHUP: the terminal was closed), te keeps the text in FILE.save,
+    # private to the user and never over an earlier one; the file itself stays untouched
+    write(f, b'orig\n')
+    code, out, _ = run(f, b'abc', send(signal.SIGHUP))
+    assert code == 1 and read(f) == b'orig\n' and read(f + '.save') == b'abcorig\n', out[-300:]
+    assert os.stat(f + '.save').st_mode & 0o777 == 0o600 and b'saved to' in out
+    code, _, _ = run(f, b'xyz', send(signal.SIGTERM))
+    extra = glob.glob(f + '.save.*')
+    assert code == 1 and read(f + '.save') == b'abcorig\n' and len(extra) == 1 and read(extra[0]) == b'xyzorig\n'
+    code, _, _ = run(new, send(signal.SIGTERM))  # nothing unsaved: nothing to keep
+    assert code == 1 and not glob.glob(new + '.save*')
 
     # bad arguments and unreadable files fail before touching the terminal
     r = subprocess.run([TE], capture_output=True)

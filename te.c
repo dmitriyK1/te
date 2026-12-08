@@ -2,10 +2,13 @@
  * build: cc -Os -Wall -Wextra -o te te.c && strip te
  * usage: te FILE   keys: arrows, Home/End (^A/^E), PgUp/PgDn, ^S save, ^Q quit */
 #include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -14,6 +17,7 @@ static char *b, *fn, msg[80];
 static size_t g, ge, cap, top, coff, rows, cols;
 static int dirty;
 static struct termios orig;
+static volatile sig_atomic_t killed;
 
 #define N (g + cap - ge)
 static int at(size_t i) { return (unsigned char)b[i < g ? i : i + ge - g]; }
@@ -107,12 +111,16 @@ static void load(void)
 	go(0);
 }
 
-static void save(void)
+static int put(FILE *f) /* write the text to f and close it */
 {
-	FILE *f = fopen(fn, "w");
 	int ok = f && fwrite(b, 1, g, f) == g && fwrite(b + ge, 1, cap - ge, f) == cap - ge;
 	if (f && fclose(f)) ok = 0;
-	if (ok) {
+	return ok;
+}
+
+static void save(void)
+{
+	if (put(fopen(fn, "w"))) {
 		dirty = 0;
 		snprintf(msg, sizeof msg, "saved %zu bytes", N);
 	} else {
@@ -161,12 +169,42 @@ static void draw(void)
 	fflush(stdout);
 }
 
-static void bye(void)
+static void restore(void)
 {
 	fputs("\x1b[?1049l", stdout);
 	fflush(stdout);
 	tcsetattr(0, TCSAFLUSH, &orig);
+}
+
+static void bye(void)
+{
+	restore();
 	exit(0);
+}
+
+/* The terminal is gone or te is being killed: keep unsaved text in FILE.save, private to the user. */
+static void rescue(void)
+{
+	char path[strlen(fn) + 32];
+	int fd = -1;
+	if (dirty) {
+		snprintf(path, sizeof path, "%s.save", fn);
+		fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (fd < 0) { /* never overwrite an earlier rescue */
+			snprintf(path, sizeof path, "%s.save.%d", fn, (int)getpid());
+			fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+		}
+	}
+	int ok = fd >= 0 && put(fdopen(fd, "w")), err = errno;
+	restore();
+	if (ok) fprintf(stderr, "te: unsaved changes saved to %s\n", path);
+	else if (dirty) fprintf(stderr, "te: unsaved changes lost: %s\n", strerror(err));
+	exit(1);
+}
+
+static void onsig(int s)
+{
+	if (s != SIGWINCH) killed = 1; /* SIGWINCH only has to wake pselect() for a redraw */
 }
 
 int main(int argc, char **argv)
@@ -181,19 +219,38 @@ int main(int argc, char **argv)
 	if (tcgetattr(0, &orig)) die("te");
 	struct termios raw = orig;
 	cfmakeraw(&raw);
-	raw.c_cc[VMIN] = 1; /* block in read(): no CPU while idle */
+	raw.c_cc[VMIN] = 1;
 	raw.c_cc[VTIME] = 0;
 	tcsetattr(0, TCSAFLUSH, &raw);
 	static char obuf[1 << 16]; /* a whole frame goes out in one write */
 	setvbuf(stdout, obuf, _IOFBF, sizeof obuf);
 	fputs("\x1b[?1049h", stdout);
 
+	/* These signals arrive only inside pselect(): never mid-edit, and none is missed before the wait. */
+	sigset_t mask, old;
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGHUP);
+	sigaddset(&mask, SIGTERM);
+	sigaddset(&mask, SIGWINCH);
+	sigprocmask(SIG_BLOCK, &mask, &old);
+	static struct sigaction sa;
+	sa.sa_handler = onsig;
+	sigaction(SIGHUP, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGWINCH, &sa, NULL);
+
 	for (int quit = 0;;) {
 		draw();
+		fd_set in;
+		FD_ZERO(&in);
+		FD_SET(0, &in);
+		if (pselect(1, &in, NULL, NULL, NULL, &old) < 0) { /* no timeout: no CPU while idle */
+			if (killed || errno != EINTR) rescue();
+			continue; /* SIGWINCH: redraw at the new size */
+		}
 		unsigned char k[4096];
 		ssize_t r = read(0, k, sizeof k);
-		if (r < 0 && errno == EINTR) continue;
-		if (r <= 0) bye();
+		if (r <= 0) rescue(); /* the terminal hung up */
 		for (ssize_t i = 0; i < r; i++) {
 			int c = k[i];
 			/* shortcut: assumes a key's escape sequence arrives whole in one read() (a split one
