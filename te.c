@@ -149,6 +149,7 @@ static void draw(void)
 	fputs("\x1b[?25l\x1b[H", stdout);
 	for (size_t r = 0, p = top; r < rows; r++, p++) {
 		int c, vis = 0;
+		fputs("\x1b[2K", stdout); /* clear first: ESC[K after a full row would erase its last column */
 		for (size_t cx = 0; p < N && (c = at(p)) != '\n'; p++) {
 			if (c == '\t') {
 				do {
@@ -168,7 +169,7 @@ static void draw(void)
 				cx++;
 			}
 		}
-		fputs("\x1b[K\r\n", stdout);
+		fputs("\r\n", stdout);
 	}
 	char s[256]; /* the message goes first so a long path can't push it off screen */
 	int l = snprintf(s, sizeof s, " %s%s  %s", dirty ? "* " : "", *msg ? msg : "^S save  ^Q quit", fn);
@@ -176,7 +177,7 @@ static void draw(void)
 	if ((size_t)l > cols) l = cols;
 	for (int i = 0; i < l; i++) /* the file name can hold control characters too */
 		if (ctl((unsigned char)s[i], (unsigned char)s[i + 1])) s[i] = '?';
-	printf("\x1b[7m%.*s\x1b[m\x1b[K\x1b[%zu;%zuH\x1b[?25h", l, s, y + 1, x - coff + 1);
+	printf("\x1b[2K\x1b[7m%.*s\x1b[m\x1b[%zu;%zuH\x1b[?25h", l, s, y + 1, x - coff + 1);
 	fflush(stdout);
 }
 
