@@ -1,0 +1,245 @@
+/* te: tiny terminal text editor.
+ * build: cc -Os -Wall -Wextra -o te te.c && strip te
+ * usage: te FILE   keys: arrows, Home/End (^A/^E), PgUp/PgDn, ^S save, ^Q quit */
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
+
+/* Gap buffer: the text is b[0,g) followed by b[ge,cap); the cursor is always at g. */
+static char *b, *fn, msg[80];
+static size_t g, ge, cap, top, coff, rows, cols;
+static int dirty;
+static struct termios orig;
+
+#define N (g + cap - ge)
+static int at(size_t i) { return (unsigned char)b[i < g ? i : i + ge - g]; }
+static size_t sol(size_t p) { while (p && at(p - 1) != '\n') p--; return p; }
+static size_t eol(size_t p) { while (p < N && at(p) != '\n') p++; return p; }
+static size_t next(size_t p) { do p++; while (p < N && (at(p) & 0xC0) == 0x80); return p; }
+static size_t prev(size_t p) { do p--; while (p && (at(p) & 0xC0) == 0x80); return p; }
+
+/* Screen columns of [s,e): tabs stop every 8, each UTF-8 character takes one column. */
+static size_t width(size_t s, size_t e)
+{
+	size_t x = 0;
+	for (; s < e; s++)
+		if (at(s) == '\t') x = (x | 7) + 1;
+		else if ((at(s) & 0xC0) != 0x80) x++;
+	return x;
+}
+
+static size_t tocol(size_t p, size_t want)
+{
+	for (size_t x = 0; p < N && at(p) != '\n' && x < want; p = next(p))
+		x = at(p) == '\t' ? (x | 7) + 1 : x + 1;
+	return p;
+}
+
+static void go(size_t p)
+{
+	if (p < g) {
+		ge -= g - p;
+		memmove(b + ge, b + p, g - p);
+	} else {
+		memmove(b + g, b + ge, p - g);
+		ge += p - g;
+	}
+	g = p;
+}
+
+static int grow(void)
+{
+	size_t nc = cap + cap / 8 + 4096, tail = cap - ge; /* +12.5%: RAM stays near the file size */
+	char *nb = realloc(b, nc);
+	if (!nb) return 0; /* the old buffer is still intact */
+	memmove(nb + nc - tail, nb + ge, tail);
+	b = nb;
+	ge = nc - tail;
+	cap = nc;
+	return 1;
+}
+
+static void ins(int c)
+{
+	if (g == ge && !grow()) {
+		strcpy(msg, "out of memory");
+		return;
+	}
+	b[g++] = c;
+	dirty = 1;
+}
+
+static void up(void)
+{
+	size_t s = sol(g);
+	if (s) go(tocol(sol(s - 1), width(s, g)));
+}
+
+static void down(void)
+{
+	size_t e = eol(g);
+	if (e < N) go(tocol(e + 1, width(sol(g), g)));
+}
+
+static void die(const char *s)
+{
+	perror(s);
+	exit(1);
+}
+
+static void load(void)
+{
+	FILE *f = fopen(fn, "r");
+	if (!f) {
+		if (errno == ENOENT) return; /* new file, created on save */
+		die(fn);
+	}
+	while (!feof(f) && !ferror(f)) {
+		if (g == ge && !grow()) die("te");
+		g += fread(b + g, 1, ge - g, f);
+	}
+	if (ferror(f)) die(fn);
+	fclose(f);
+	go(0);
+}
+
+static void save(void)
+{
+	FILE *f = fopen(fn, "w");
+	int ok = f && fwrite(b, 1, g, f) == g && fwrite(b + ge, 1, cap - ge, f) == cap - ge;
+	if (f && fclose(f)) ok = 0;
+	if (ok) {
+		dirty = 0;
+		snprintf(msg, sizeof msg, "saved %zu bytes", N);
+	} else {
+		snprintf(msg, sizeof msg, "save failed: %s", strerror(errno));
+	}
+}
+
+static void draw(void)
+{
+	struct winsize ws;
+	if (ioctl(1, TIOCGWINSZ, &ws) || !ws.ws_row || !ws.ws_col) ws.ws_row = 24, ws.ws_col = 80;
+	rows = ws.ws_row > 1 ? ws.ws_row - 1 : 1;
+	cols = ws.ws_col;
+
+	size_t y = 0, x = width(sol(g), g);
+	if (g < top) top = sol(g);
+	for (size_t p = top; p < g; p++) y += at(p) == '\n';
+	for (; y >= rows; y--) top = eol(top) + 1;
+	if (x < coff) coff = x;
+	if (x >= coff + cols) coff = x - cols + 1;
+
+	fputs("\x1b[?25l\x1b[H", stdout);
+	for (size_t r = 0, p = top; r < rows; r++, p++) {
+		int c, vis = 0;
+		for (size_t cx = 0; p < N && (c = at(p)) != '\n'; p++) {
+			if (c == '\t') {
+				do {
+					if (cx >= coff && cx < coff + cols) putchar(' ');
+				} while (++cx & 7);
+			} else if ((c & 0xC0) == 0x80) {
+				if (vis) putchar(c);
+			} else {
+				vis = cx >= coff && cx < coff + cols;
+				/* never pass the file's control bytes to the terminal */
+				if (vis) putchar(c < 32 || c == 127 ? '?' : c);
+				cx++;
+			}
+		}
+		fputs("\x1b[K\r\n", stdout);
+	}
+	char s[256]; /* the message goes first so a long path can't push it off screen */
+	int l = snprintf(s, sizeof s, " %s%s  %s", dirty ? "* " : "", *msg ? msg : "^S save  ^Q quit", fn);
+	if (l > (int)sizeof s - 1) l = sizeof s - 1;
+	if ((size_t)l > cols) l = cols;
+	printf("\x1b[7m%.*s\x1b[m\x1b[K\x1b[%zu;%zuH\x1b[?25h", l, s, y + 1, x - coff + 1);
+	fflush(stdout);
+}
+
+static void bye(void)
+{
+	fputs("\x1b[?1049l", stdout);
+	fflush(stdout);
+	tcsetattr(0, TCSAFLUSH, &orig);
+	exit(0);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc != 2) {
+		fputs("usage: te FILE\n", stderr);
+		return 2;
+	}
+	fn = argv[1];
+	if (!grow()) die("te");
+	load();
+	if (tcgetattr(0, &orig)) die("te");
+	struct termios raw = orig;
+	cfmakeraw(&raw);
+	raw.c_cc[VMIN] = 1; /* block in read(): no CPU while idle */
+	raw.c_cc[VTIME] = 0;
+	tcsetattr(0, TCSAFLUSH, &raw);
+	static char obuf[1 << 16]; /* a whole frame goes out in one write */
+	setvbuf(stdout, obuf, _IOFBF, sizeof obuf);
+	fputs("\x1b[?1049h", stdout);
+
+	for (int quit = 0;;) {
+		draw();
+		unsigned char k[4096];
+		ssize_t r = read(0, k, sizeof k);
+		if (r < 0 && errno == EINTR) continue;
+		if (r <= 0) bye();
+		for (ssize_t i = 0; i < r; i++) {
+			int c = k[i];
+			/* shortcut: assumes a key's escape sequence arrives whole in one read() (a split one
+			 * types its tail as text); add a short poll() wait if this is used over slow links */
+			if (c == 27 && i + 1 < r) {
+				if ((k[i + 1] != '[' && k[i + 1] != 'O') || i + 2 >= r) { /* Alt+key */
+					i++;
+					continue;
+				}
+				c = k[i += 2];
+				while (i + 1 < r && ((k[i] >= '0' && k[i] <= '9') || k[i] == ';')) i++;
+				if (k[i] != '~') c = k[i]; /* ESC[1;5C -> C, ESC[3~ -> 3 */
+				c += 256;
+			}
+			if (c != 17) quit = 0;
+			*msg = 0;
+			switch (c) {
+			case 17: /* ^Q */
+				if (!dirty || quit) bye();
+				quit = 1;
+				strcpy(msg, "unsaved changes: ^Q again to quit");
+				break;
+			case 19: save(); break; /* ^S */
+			case 127: case 8: /* Backspace */
+				if (g) {
+					g = prev(g);
+					dirty = 1;
+				}
+				break;
+			case 256 + '3': /* Delete */
+				if (g < N) {
+					ge += next(g) - g;
+					dirty = 1;
+				}
+				break;
+			case 256 + 'D': if (g) go(prev(g)); break;
+			case 256 + 'C': if (g < N) go(next(g)); break;
+			case 256 + 'A': up(); break;
+			case 256 + 'B': down(); break;
+			case 1: case 256 + 'H': case 256 + '1': case 256 + '7': go(sol(g)); break;
+			case 5: case 256 + 'F': case 256 + '4': case 256 + '8': go(eol(g)); break;
+			case 256 + '5': for (size_t j = 0; j < rows; j++) up(); break;
+			case 256 + '6': for (size_t j = 0; j < rows; j++) down(); break;
+			case '\r': case '\n': ins('\n'); break;
+			default: if (c == '\t' || (c >= 32 && c < 256)) ins(c);
+			}
+		}
+	}
+}

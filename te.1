@@ -1,0 +1,120 @@
+.Dd December 8, 2026
+.Dt TE 1
+.Os
+.Sh NAME
+.Nm te
+.Nd tiny terminal text editor
+.Sh SYNOPSIS
+.Nm
+.Ar file
+.Sh DESCRIPTION
+.Nm
+is a minimal full-screen text editor.
+It opens
+.Ar file ,
+or starts with empty text if
+.Ar file
+does not exist, in which case the file is created on the first save.
+.Pp
+Text is edited as UTF-8.
+Lines are not wrapped: when the cursor moves past the right edge,
+the whole screen scrolls sideways.
+Tabs extend to the next multiple of 8 columns.
+Other control characters are shown as
+.Ql \&? ,
+so a file cannot send escape sequences to the terminal.
+.Pp
+The bottom line shows, in reverse video,
+an asterisk if there are unsaved changes,
+the last message or a reminder of the save and quit keys,
+and the file name.
+.Pp
+On exit,
+.Nm
+restores the terminal settings and the previous screen contents.
+.Ss Keys
+.Bl -tag -width "Page Up, Page Down"
+.It Arrow keys
+Move the cursor.
+Up and Down keep the column where the line is long enough.
+.It Home , Ctrl-A
+Move to the start of the line.
+.It End , Ctrl-E
+Move to the end of the line.
+.It Page Up , Page Down
+Move the cursor one screen up or down.
+.It Backspace
+Delete the character before the cursor.
+.It Delete
+Delete the character under the cursor.
+.It Enter
+Split the line at the cursor.
+.It Tab
+Insert a tab character.
+.It Ctrl-S
+Save the file.
+.It Ctrl-Q
+Quit.
+If there are unsaved changes, the first Ctrl-Q only warns;
+press Ctrl-Q again to quit without saving.
+.El
+.Pp
+Other control keys, including Ctrl-C and Ctrl-Z, and Alt combinations
+are ignored.
+.Sh EXIT STATUS
+.Nm
+exits 0 after Ctrl-Q,
+1 if
+.Ar file
+cannot be read, standard input is not a terminal or memory runs out
+while loading,
+and 2 if it is not given exactly one argument.
+.Sh EXAMPLES
+Edit a shell profile:
+.Pp
+.Dl $ te ~/.profile
+.Sh DIAGNOSTICS
+These messages appear in the status line:
+.Bl -tag -width Ds
+.It Li saved Ar n Li bytes
+The file was written.
+.It Li save failed\&: Ar reason
+The file could not be written.
+The text is kept and still marked as changed.
+.It Li unsaved changes: ^Q again to quit
+Ctrl-Q was pressed with unsaved changes.
+.It Li out of memory
+The last character was not inserted; the rest of the text is intact.
+.El
+.Pp
+Errors that occur before the editor starts are written to standard error.
+.Sh SEE ALSO
+.Xr ed 1 ,
+.Xr vi 1
+.Sh CAVEATS
+.Nm
+does not use
+.Xr terminfo 5 ;
+it expects an ANSI (VT100 or xterm-compatible) terminal in UTF-8 mode.
+.Pp
+Saving overwrites
+.Ar file
+in place without a backup.
+If writing fails part way, for example on a full disk,
+the file on disk can be left incomplete; the text stays in the editor.
+.Pp
+The text is saved exactly as it is: no final newline is added.
+Carriage returns from CRLF line endings are kept and shown as
+.Ql \&? .
+.Sh BUGS
+There is no undo, search or copy buffer; paste through the terminal.
+.Pp
+Wide characters such as CJK ideographs and emoji are counted as one
+column, so the cursor is misplaced on lines that contain them.
+.Pp
+Unsaved changes are lost if the terminal is closed.
+.Pp
+A new window size takes effect at the next key press.
+.Pp
+Over slow connections an escape sequence can arrive in pieces;
+its tail is then inserted as text.
