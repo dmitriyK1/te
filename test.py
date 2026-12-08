@@ -19,6 +19,7 @@ import time
 TE = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), 'te'))
 UP, DOWN, LEFT, HOME, END, DEL = b'\x1b[A', b'\x1b[B', b'\x1b[D', b'\x1b[H', b'\x1b[F', b'\x1b[3~'
 PGUP, PGDN, BS, ENTER, SAVE, QUIT = b'\x1b[5~', b'\x1b[6~', b'\x7f', b'\r', b'\x13', b'\x11'
+FRAME = b'\x1b[?25h'  # te shows the cursor again at the end of every frame
 
 
 def run(path, *keys):
@@ -28,7 +29,10 @@ def run(path, *keys):
     """
     pid, fd = pty.fork()
     if pid == 0:
-        os.execv(TE, [TE, path])
+        try:
+            os.execv(TE, [TE, path])
+        finally:
+            os._exit(127)  # exec failed: the child must not run the rest of the test
     out = []
 
     def reader():  # keep draining the screen so te never blocks on output
@@ -41,19 +45,23 @@ def run(path, *keys):
                 return
             out.append(chunk)
 
+    def settle(frames):  # wait until te has drawn more than this many frames, or exited
+        for _ in range(500):
+            if b''.join(out).count(FRAME) > frames or not t.is_alive():
+                return
+            time.sleep(0.01)
+
     t = threading.Thread(target=reader)
     t.start()
-    for _ in range(250):  # te discards type-ahead when it enters raw mode, so wait for its first frame
-        if b'\x1b[?25h' in b''.join(out):
-            break
-        time.sleep(0.02)
+    settle(0)  # te discards type-ahead when it enters raw mode, so wait for its first frame
     for k in keys:
+        frames = b''.join(out).count(FRAME)
         if callable(k):
             k(pid, fd)
         else:
             for i in range(0, len(k), 512):  # the pty input queue is small
                 os.write(fd, k[i:i + 512])
-        time.sleep(0.05)  # let te handle and redraw each key on its own
+        settle(frames)  # te handles and redraws each key on its own
     for _ in range(100):
         wpid, status, usage = os.wait4(pid, os.WNOHANG)
         if wpid:
@@ -65,7 +73,9 @@ def run(path, *keys):
         raise AssertionError(f'te did not exit: {b"".join(out)[-300:]!r}')
     t.join()
     os.close(fd)
-    return os.waitstatus_to_exitcode(status), b''.join(out), usage
+    out = b''.join(out)
+    assert b'Sanitizer' not in out and b'runtime error' not in out, out[-3000:].decode(errors='replace')
+    return os.waitstatus_to_exitcode(status), out, usage
 
 
 def read(p):

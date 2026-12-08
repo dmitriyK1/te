@@ -15,8 +15,8 @@ sudo install -d /usr/local/share/man/man1
 sudo install -m 644 te.1 /usr/local/share/man/man1/
 ```
 
-Tested on macOS. The code is plain POSIX C, so other Unix-like systems
-should work too.
+Tested on macOS and Linux. The code is plain POSIX C, so other Unix-like
+systems should work too.
 
 ## Use
 

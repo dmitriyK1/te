@@ -15,6 +15,8 @@ jobs:
       - run: cc -Os -Wall -Wextra -pedantic -Werror -o te te.c
       - run: python3 test.py ./te
       - name: Test again with AddressSanitizer and UBSan
+        env:
+          ASAN_OPTIONS: abort_on_error=1
         run: |
-          cc -g -fsanitize=address,undefined -fno-omit-frame-pointer -o te-asan te.c
+          cc -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -o te-asan te.c
           python3 test.py ./te-asan
