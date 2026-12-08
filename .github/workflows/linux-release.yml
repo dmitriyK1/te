@@ -1,0 +1,49 @@
+name: Linux release binaries
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and attach the binaries to
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build a static binary
+        run: |
+          musl-gcc -static -Os -Wall -Wextra -o te te.c
+          strip te
+          file te
+          ls -l te
+      - run: python3 test.py ./te
+      - name: Package and upload
+        run: |
+          name="te-${TAG#v}-linux-${{ matrix.arch }}"
+          mkdir "$name"
+          install -m 755 te "$name/"
+          install -m 644 te.1 LICENSE README.md "$name/"
+          tar --owner=0 --group=0 --numeric-owner -czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz"
+          gh release upload "$TAG" "$name.tar.gz" --clobber
