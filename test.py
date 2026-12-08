@@ -115,6 +115,11 @@ with tempfile.TemporaryDirectory() as d:
                      b'\x1bb', b'\x1bOP', SAVE, QUIT)
     assert code == 0 and read(f) == b'^one<$\ntwo\n>three', read(f)
 
+    # F5, F17, a Linux console F1 and Alt+Cyrillic do nothing; Meta+Right in rxvt moves right
+    write(f, b'abc\n')
+    code, _, _ = run(f, b'\x1b[15~', b'\x1b[31~', b'\x1b[[A', '\x1bф'.encode(), b'\x1b\x1b[C', b'X', SAVE, QUIT)
+    assert code == 0 and read(f) == b'aXbc\n', read(f)
+
     # a new file; a 100 KB paste grows the gap buffer; Up keeps the column
     big = b'x' * 100_000
     code, _, usage = run(new, big, ENTER + b'abcdef' + ENTER + b'12', UP, b'X', SAVE, QUIT)

@@ -268,14 +268,21 @@ int main(int argc, char **argv)
 			/* shortcut: assumes a key's escape sequence arrives whole in one read() (a split one
 			 * types its tail as text); add a short poll() wait if this is used over slow links */
 			if (c == 27 && i + 1 < r) {
-				if ((k[i + 1] != '[' && k[i + 1] != 'O') || i + 2 >= r) { /* Alt+key */
-					i++;
+				if (k[i + 1] == 27) continue; /* Meta+key in rxvt: ESC ESC [ A reads as ESC [ A */
+				if ((k[i + 1] != '[' && k[i + 1] != 'O') || i + 2 >= r) { /* Alt+key: drop the whole character */
+					do i++; while (i + 1 < r && (k[i + 1] & 0xC0) == 0x80);
 					continue;
 				}
-				c = k[i += 2];
-				while (i + 1 < r && ((k[i] >= '0' && k[i] <= '9') || k[i] == ';')) i++;
-				if (k[i] != '~') c = k[i]; /* ESC[1;5C -> C, ESC[3~ -> 3 */
-				c += 256;
+				int n = 0; /* ESC[5~ is key 512 + 5, ESC[1;5C is 256 + 'C': modifiers are dropped */
+				for (i += 2; i < r && k[i] >= '0' && k[i] <= '9'; i++)
+					if (n < 1000) n = n * 10 + k[i] - '0';
+				while (i < r && k[i] >= 0x20 && k[i] <= 0x3F) i++; /* more parameters */
+				if (i == r) continue; /* cut short */
+				c = k[i] == '~' ? 512 + n : 256 + k[i];
+				if (k[i] == '[' && i + 1 < r) { /* Linux console F1-F5: ESC [ [ A */
+					i++;
+					c = 0;
+				}
 			}
 			if (c != 17) quit = 0;
 			*msg = 0;
@@ -292,7 +299,7 @@ int main(int argc, char **argv)
 					dirty = 1;
 				}
 				break;
-			case 256 + '3': /* Delete */
+			case 512 + 3: /* Delete */
 				if (g < N) {
 					ge += next(g) - g;
 					dirty = 1;
@@ -302,10 +309,10 @@ int main(int argc, char **argv)
 			case 256 + 'C': if (g < N) go(next(g)); break;
 			case 256 + 'A': up(); break;
 			case 256 + 'B': down(); break;
-			case 1: case 256 + 'H': case 256 + '1': case 256 + '7': go(sol(g)); break;
-			case 5: case 256 + 'F': case 256 + '4': case 256 + '8': go(eol(g)); break;
-			case 256 + '5': for (size_t j = 0; j < rows; j++) up(); break;
-			case 256 + '6': for (size_t j = 0; j < rows; j++) down(); break;
+			case 1: case 256 + 'H': case 512 + 1: case 512 + 7: go(sol(g)); break;
+			case 5: case 256 + 'F': case 512 + 4: case 512 + 8: go(eol(g)); break;
+			case 512 + 5: for (size_t j = 0; j < rows; j++) up(); break;
+			case 512 + 6: for (size_t j = 0; j < rows; j++) down(); break;
 			case '\r': case '\n': ins('\n'); break;
 			default: if (c == '\t' || (c >= 32 && c < 256)) ins(c);
 			}
