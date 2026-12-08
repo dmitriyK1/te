@@ -1,0 +1,20 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: cc -Os -Wall -Wextra -pedantic -Werror -o te te.c
+      - run: python3 test.py ./te
+      - name: Test again with AddressSanitizer and UBSan
+        run: |
+          cc -g -fsanitize=address,undefined -fno-omit-frame-pointer -o te-asan te.c
+          python3 test.py ./te-asan
