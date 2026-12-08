@@ -85,8 +85,9 @@ with tempfile.TemporaryDirectory() as d:
     big = b'x' * 100_000
     code, _, usage = run(new, big, ENTER + b'abcdef' + ENTER + b'12', UP, b'X', SAVE, QUIT)
     assert code == 0 and read(new) == big + b'\nabXcdef\n12'
-    rss = usage.ru_maxrss // (1024 if sys.platform == 'darwin' else 1)
-    print(f'100 KB edit: max RSS {rss} KB, CPU {usage.ru_utime + usage.ru_stime:.3f} s')
+    # Linux keeps the forked Python's peak RSS across exec, so only macOS shows te's own
+    rss = f'max RSS {usage.ru_maxrss // 1024} KB, ' if sys.platform == 'darwin' else ''
+    print(f'100 KB edit: {rss}CPU {usage.ru_utime + usage.ru_stime:.3f} s')
 
     # ^Q with unsaved changes only warns; the second ^Q quits without saving
     before = read(f)
