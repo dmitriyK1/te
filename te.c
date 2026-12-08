@@ -17,7 +17,7 @@ static char *b, *fn, msg[80];
 static size_t g, ge, cap, top, coff, rows, cols, goal;
 static int dirty;
 static struct termios orig;
-static volatile sig_atomic_t killed;
+static volatile sig_atomic_t killed, resized;
 
 #define N (g + cap - ge)
 static int at(size_t i) { return (unsigned char)b[i < g ? i : i + ge - g]; }
@@ -132,6 +132,30 @@ static void save(void)
 	}
 }
 
+static char obuf[1 << 16]; /* a whole frame goes out in one write */
+static size_t olen;
+
+static void flush(void) /* gives up once te is killed: a terminal that stopped reading must not hold it */
+{
+	for (size_t o = 0; o < olen && !killed;) {
+		ssize_t w = write(1, obuf + o, olen - o);
+		if (w > 0) o += w;
+		else if (w == 0 || errno != EINTR) break;
+	}
+	olen = 0;
+}
+
+static void outc(int c)
+{
+	if (olen == sizeof obuf) flush();
+	obuf[olen++] = c;
+}
+
+static void out(const char *s)
+{
+	while (*s) outc(*s++);
+}
+
 static void draw(void)
 {
 	struct winsize ws;
@@ -147,39 +171,41 @@ static void draw(void)
 	if (x < coff) coff = x;
 	if (x >= coff + cols) coff = x - cols + 1;
 
-	fputs("\x1b[?25l\x1b[H", stdout);
+	out("\x1b[?25l\x1b[H");
 	for (size_t r = 0, p = top; r < rows; r++, p++) {
 		int c, vis = 0;
-		fputs("\x1b[2K", stdout); /* clear first: ESC[K after a full row would erase its last column */
+		out("\x1b[2K"); /* clear first: ESC[K after a full row would erase its last column */
 		for (size_t cx = 0; p < N && (c = at(p)) != '\n'; p++) {
 			if (c == '\t') {
 				do {
-					if (cx >= coff && cx < coff + cols) putchar(' ');
+					if (cx >= coff && cx < coff + cols) outc(' ');
 				} while (++cx & 7);
 			} else if (cont(p)) {
-				if (vis) putchar(c);
+				if (vis) outc(c);
 			} else {
 				vis = cx >= coff && cx < coff + cols;
 				/* never pass the file's control characters or stray bytes to the terminal */
 				if (ctl(c, p + 1 < N ? at(p + 1) : 0) || (c & 0xC0) == 0x80) {
-					if (vis) putchar('?');
+					if (vis) outc('?');
 					vis = 0; /* and drop the rest of the character */
 				} else if (vis) {
-					putchar(c);
+					outc(c);
 				}
 				cx++;
 			}
 		}
-		fputs("\r\n", stdout);
+		out("\r\n");
 	}
 	char s[256]; /* the message goes first so a long path can't push it off screen */
 	int l = snprintf(s, sizeof s, " %s%s  %s", dirty ? "* " : "", *msg ? msg : "^S save  ^Q quit", fn);
 	if (l > (int)sizeof s - 1) l = sizeof s - 1;
 	if ((size_t)l > cols) l = cols;
+	out("\x1b[2K\x1b[7m");
 	for (int i = 0; i < l; i++) /* the file name can hold control characters too */
-		if (ctl((unsigned char)s[i], (unsigned char)s[i + 1])) s[i] = '?';
-	printf("\x1b[2K\x1b[7m%.*s\x1b[m\x1b[%zu;%zuH\x1b[?25h", l, s, y + 1, x - coff + 1);
-	fflush(stdout);
+		outc(ctl((unsigned char)s[i], (unsigned char)s[i + 1]) ? '?' : s[i]);
+	snprintf(s, sizeof s, "\x1b[m\x1b[%zu;%zuH\x1b[?25h", y + 1, x - coff + 1);
+	out(s);
+	flush();
 }
 
 static void restore(void)
@@ -195,20 +221,23 @@ static void bye(void)
 	exit(0);
 }
 
-/* The terminal is gone or te is being killed: keep unsaved text in FILE.save, private to the user. */
+/* The terminal is gone or te is being killed: keep unsaved text in a new file, private to the user:
+ * FILE.save, else FILE.save.XXXXXX, else ~/te.save.XXXXXX. */
 static void rescue(void)
 {
-	char path[strlen(fn) + 32];
-	int fd = -1;
-	if (dirty) {
-		snprintf(path, sizeof path, "%s.save", fn);
-		fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-		if (fd < 0) { /* never overwrite an earlier rescue */
-			snprintf(path, sizeof path, "%s.save.%d", fn, (int)getpid());
-			fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-		}
+	const char *home = getenv("HOME");
+	char path[strlen(fn) + (home ? strlen(home) : 0) + 32];
+	int ok = 0, err = 0;
+	for (int i = 0; dirty && !ok && i < 3; i++) {
+		if (i == 0) snprintf(path, sizeof path, "%s.save", fn);
+		else if (i == 1) snprintf(path, sizeof path, "%s.save.XXXXXX", fn);
+		else if (home) snprintf(path, sizeof path, "%s/te.save.XXXXXX", home);
+		else break;
+		int fd = i ? mkstemp(path) : open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+		ok = fd >= 0 && put(fdopen(fd, "w"));
+		if (!ok) err = errno;
+		if (!ok && fd >= 0) unlink(path); /* a partial copy must not pass for the text */
 	}
-	int ok = fd >= 0 && put(fdopen(fd, "w")), err = errno;
 	restore();
 	if (ok) fprintf(stderr, "te: unsaved changes saved to %s\n", path);
 	else if (dirty) fprintf(stderr, "te: unsaved changes lost: %s\n", strerror(err));
@@ -217,7 +246,8 @@ static void rescue(void)
 
 static void onsig(int s)
 {
-	if (s != SIGWINCH) killed = 1; /* SIGWINCH only has to wake pselect() for a redraw */
+	if (s == SIGWINCH) resized = 1;
+	else killed = 1;
 }
 
 int main(int argc, char **argv)
@@ -235,17 +265,19 @@ int main(int argc, char **argv)
 	raw.c_cc[VMIN] = 1;
 	raw.c_cc[VTIME] = 0;
 	tcsetattr(0, TCSAFLUSH, &raw);
-	static char obuf[1 << 16]; /* a whole frame goes out in one write */
-	setvbuf(stdout, obuf, _IOFBF, sizeof obuf);
-	fputs("\x1b[?1049h", stdout);
+	out("\x1b[?1049h");
 
-	/* These signals arrive only inside pselect(): never mid-edit, and none is missed before the wait. */
-	sigset_t mask, old;
+	/* These signals arrive only while te draws or waits for a key, never mid-edit, and none is
+	 * missed before the wait; live unblocks them even if te was started with them blocked. */
+	sigset_t mask, live;
 	sigemptyset(&mask);
 	sigaddset(&mask, SIGHUP);
 	sigaddset(&mask, SIGTERM);
 	sigaddset(&mask, SIGWINCH);
-	sigprocmask(SIG_BLOCK, &mask, &old);
+	sigprocmask(SIG_BLOCK, &mask, &live);
+	sigdelset(&live, SIGHUP);
+	sigdelset(&live, SIGTERM);
+	sigdelset(&live, SIGWINCH);
 	static struct sigaction sa;
 	sa.sa_handler = onsig;
 	sigaction(SIGHUP, &sa, NULL);
@@ -253,11 +285,16 @@ int main(int argc, char **argv)
 	sigaction(SIGWINCH, &sa, NULL);
 
 	for (int quit = 0, vert = 0;;) {
+		sigprocmask(SIG_SETMASK, &live, NULL); /* a terminal that stops reading must not hold off SIGTERM */
+		resized = 0; /* draw() reads the size after this */
 		draw();
+		sigprocmask(SIG_BLOCK, &mask, NULL);
+		if (killed) rescue();
+		if (resized) continue; /* the window changed while drawing */
 		fd_set in;
 		FD_ZERO(&in);
 		FD_SET(0, &in);
-		if (pselect(1, &in, NULL, NULL, NULL, &old) < 0) { /* no timeout: no CPU while idle */
+		if (pselect(1, &in, NULL, NULL, NULL, &live) < 0) { /* no timeout: no CPU while idle */
 			if (killed || errno != EINTR) rescue();
 			continue; /* SIGWINCH: redraw at the new size */
 		}

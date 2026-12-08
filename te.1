@@ -66,9 +66,7 @@ and Alt combinations are ignored.
 .Sh FILES
 .Bl -tag -width Ds
 .It Ar file Ns Pa .save
-If the terminal is closed
-.Pq Dv SIGHUP
-or
+If the terminal is closed or
 .Nm
 is killed with
 .Dv SIGTERM
@@ -77,8 +75,13 @@ while there are unsaved changes, the text is written here before
 exits.
 The file is readable only by its owner.
 An existing one is never overwritten:
-.Ar file Ns Pa .save.\& Ns Ar pid
-is used instead.
+a new
+.Ar file Ns Pa .save.\& Ns Ar XXXXXX
+with a random suffix is used instead, or
+.Pa ~/te.save.\& Ns Ar XXXXXX
+if the directory of
+.Ar file
+cannot be written.
 .El
 .Sh EXIT STATUS
 .Nm
@@ -86,9 +89,7 @@ exits 0 after Ctrl-Q,
 1 if
 .Ar file
 cannot be read, standard input is not a terminal, memory runs out
-while loading, or it is stopped by
-.Dv SIGHUP
-or
+while loading, the terminal is closed, or it is killed with
 .Dv SIGTERM ,
 and 2 if it is not given exactly one argument.
 .Sh EXAMPLES
@@ -110,7 +111,9 @@ The last character was not inserted; the rest of the text is intact.
 .El
 .Pp
 Errors that occur before the editor starts, and where unsaved changes went
-when it is stopped by a signal, are written to standard error.
+when the terminal is closed or
+.Nm
+is killed, are written to standard error.
 .Sh SEE ALSO
 .Xr ed 1 ,
 .Xr vi 1
