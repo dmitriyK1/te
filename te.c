@@ -23,8 +23,10 @@ static volatile sig_atomic_t killed;
 static int at(size_t i) { return (unsigned char)b[i < g ? i : i + ge - g]; }
 static size_t sol(size_t p) { while (p && at(p - 1) != '\n') p--; return p; }
 static size_t eol(size_t p) { while (p < N && at(p) != '\n') p++; return p; }
-static size_t next(size_t p) { do p++; while (p < N && (at(p) & 0xC0) == 0x80); return p; }
-static size_t prev(size_t p) { do p--; while (p && (at(p) & 0xC0) == 0x80); return p; }
+/* Byte p continues a UTF-8 character; a 10xxxxxx byte after ASCII is a stray character of its own. */
+static int cont(size_t p) { return p && (at(p) & 0xC0) == 0x80 && at(p - 1) >= 0x80; }
+static size_t next(size_t p) { do p++; while (p < N && cont(p)); return p; }
+static size_t prev(size_t p) { do p--; while (cont(p)); return p; }
 
 /* Screen columns of [s,e): tabs stop every 8, each UTF-8 character takes one column. */
 static size_t width(size_t s, size_t e)
@@ -32,7 +34,7 @@ static size_t width(size_t s, size_t e)
 	size_t x = 0;
 	for (; s < e; s++)
 		if (at(s) == '\t') x = (x | 7) + 1;
-		else if ((at(s) & 0xC0) != 0x80) x++;
+		else if (!cont(s)) x++;
 	return x;
 }
 
@@ -150,12 +152,17 @@ static void draw(void)
 				do {
 					if (cx >= coff && cx < coff + cols) putchar(' ');
 				} while (++cx & 7);
-			} else if ((c & 0xC0) == 0x80) {
+			} else if (cont(p)) {
 				if (vis) putchar(c);
 			} else {
 				vis = cx >= coff && cx < coff + cols;
-				/* never pass the file's control bytes to the terminal */
-				if (vis) putchar(c < 32 || c == 127 ? '?' : c);
+				/* never pass the file's control bytes or stray bytes to the terminal */
+				if (c < 32 || c == 127 || (c & 0xC0) == 0x80) {
+					if (vis) putchar('?');
+					vis = 0; /* and drop the rest of the character */
+				} else if (vis) {
+					putchar(c);
+				}
 				cx++;
 			}
 		}

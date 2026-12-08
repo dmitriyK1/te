@@ -17,8 +17,8 @@ import threading
 import time
 
 TE = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), 'te'))
-UP, DOWN, LEFT, HOME, END, DEL = b'\x1b[A', b'\x1b[B', b'\x1b[D', b'\x1b[H', b'\x1b[F', b'\x1b[3~'
-PGUP, PGDN, BS, ENTER, SAVE, QUIT = b'\x1b[5~', b'\x1b[6~', b'\x7f', b'\r', b'\x13', b'\x11'
+UP, DOWN, LEFT, RIGHT, HOME, END = b'\x1b[A', b'\x1b[B', b'\x1b[D', b'\x1b[C', b'\x1b[H', b'\x1b[F'
+DEL, PGUP, PGDN, BS, ENTER, SAVE, QUIT = b'\x1b[3~', b'\x1b[5~', b'\x1b[6~', b'\x7f', b'\r', b'\x13', b'\x11'
 FRAME = b'\x1b[?25h'  # te shows the cursor again at the end of every frame
 
 
@@ -103,6 +103,11 @@ with tempfile.TemporaryDirectory() as d:
     write(f, b'hello\nworld\n')
     code, _, _ = run(f, DOWN, END, b' !', ENTER, 'приветик'.encode(), BS, LEFT, LEFT, DEL, SAVE, QUIT)
     assert code == 0 and read(f) == 'hello\nworld !\nпривеи\n'.encode(), read(f)
+
+    # a stray UTF-8 continuation byte is a character of its own: deleting it or next to it takes nothing else
+    write(f, b'ab\n\xb0C\n')
+    code, _, _ = run(f, END, DEL, RIGHT, BS, SAVE, QUIT)
+    assert code == 0 and read(f) == b'abC\n', read(f)
 
     # Home/End (escape codes and ^A/^E), PgDn/PgUp; Alt+key and unknown keys insert nothing
     write(f, b'one\ntwo\nthree')
