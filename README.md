@@ -1,3 +1,5 @@
+<p align="center"><img src="logo.svg" width="128" alt="te logo"></p>
+
 # te
 
 A tiny terminal text editor in C: one source file, no dependencies.

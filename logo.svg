@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="te">
+  <title>te</title>
+  <rect x="2" y="2" width="124" height="124" rx="26" fill="#161b22" stroke="#30363d" stroke-width="4"/>
+  <g fill="none" stroke="#e6edf3" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M29 40v38q0 10 10 10h4M18 58h25"/>
+    <path d="M58 73h31a15.5 15.5 0 1 0-4.5 11"/>
+  </g>
+  <rect x="99" y="53" width="16" height="40" rx="2" fill="#3fb950"/>
+</svg>
