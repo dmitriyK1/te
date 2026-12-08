@@ -134,10 +134,12 @@ with tempfile.TemporaryDirectory() as d:
     assert code == 0 and b'save failed: Permission denied' in out and b'unsaved changes' in out
     os.chmod(f, 0o644)
 
-    # control bytes from the file never reach the terminal raw
-    write(f, b'a\x1b[31mb\n')
+    # control characters from the file or its name never reach the terminal, UTF-8-encoded C1 ones included
+    write(f, b'a\x1b[31mb\xc2\x9b31mc\n')
     code, out, _ = run(f, QUIT)
-    assert code == 0 and b'a?[31mb' in out and b'\x1b[31m' not in out
+    assert code == 0 and b'a?[31mb?31mc' in out and b'\x1b[31m' not in out and b'\x9b' not in out, out
+    code, out, _ = run(os.path.join(d, 'x\x1b]0;T\x07'), resize(10, 300), QUIT)
+    assert code == 0 and b'x?]0;T?' in out and b'\x1b]0;T' not in out, out
 
     # resizing the window redraws at once, without waiting for a key
     code, out, _ = run(f, resize(10, 40), QUIT)

@@ -20,9 +20,10 @@ Text is edited as UTF-8.
 Lines are not wrapped: when the cursor moves past the right edge,
 the whole screen scrolls sideways.
 Tabs extend to the next multiple of 8 columns.
-Other control characters are shown as
+Other control characters, including the C1 range U+0080 to U+009F,
+are shown as
 .Ql \&? ,
-so a file cannot send escape sequences to the terminal.
+so neither a file nor its name can send escape sequences to the terminal.
 .Pp
 The bottom line shows, in reverse video,
 an asterisk if there are unsaved changes,

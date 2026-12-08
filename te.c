@@ -27,6 +27,8 @@ static size_t eol(size_t p) { while (p < N && at(p) != '\n') p++; return p; }
 static int cont(size_t p) { return p && (at(p) & 0xC0) == 0x80 && at(p - 1) >= 0x80; }
 static size_t next(size_t p) { do p++; while (p < N && cont(p)); return p; }
 static size_t prev(size_t p) { do p--; while (cont(p)); return p; }
+/* Byte c, followed by byte d, starts a C0 or a UTF-8-encoded C1 control character. */
+static int ctl(int c, int d) { return c < 32 || c == 127 || (c == 0xC2 && (d & 0xE0) == 0x80); }
 
 /* Screen columns of [s,e): tabs stop every 8, each UTF-8 character takes one column. */
 static size_t width(size_t s, size_t e)
@@ -156,8 +158,8 @@ static void draw(void)
 				if (vis) putchar(c);
 			} else {
 				vis = cx >= coff && cx < coff + cols;
-				/* never pass the file's control bytes or stray bytes to the terminal */
-				if (c < 32 || c == 127 || (c & 0xC0) == 0x80) {
+				/* never pass the file's control characters or stray bytes to the terminal */
+				if (ctl(c, p + 1 < N ? at(p + 1) : 0) || (c & 0xC0) == 0x80) {
 					if (vis) putchar('?');
 					vis = 0; /* and drop the rest of the character */
 				} else if (vis) {
@@ -172,6 +174,8 @@ static void draw(void)
 	int l = snprintf(s, sizeof s, " %s%s  %s", dirty ? "* " : "", *msg ? msg : "^S save  ^Q quit", fn);
 	if (l > (int)sizeof s - 1) l = sizeof s - 1;
 	if ((size_t)l > cols) l = cols;
+	for (int i = 0; i < l; i++) /* the file name can hold control characters too */
+		if (ctl((unsigned char)s[i], (unsigned char)s[i + 1])) s[i] = '?';
 	printf("\x1b[7m%.*s\x1b[m\x1b[K\x1b[%zu;%zuH\x1b[?25h", l, s, y + 1, x - coff + 1);
 	fflush(stdout);
 }
