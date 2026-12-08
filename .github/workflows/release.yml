@@ -1,4 +1,4 @@
-name: Linux release binaries
+name: Release binaries
 
 on:
   release:
@@ -17,10 +17,18 @@ jobs:
     strategy:
       matrix:
         include:
-          - arch: x86_64
+          - target: linux-x86_64
             runner: ubuntu-24.04
-          - arch: aarch64
+            cc: musl-gcc -static
+          - target: linux-aarch64
             runner: ubuntu-24.04-arm
+            cc: musl-gcc -static
+          - target: macos-arm64
+            runner: macos-26
+            cc: cc -arch arm64 -mmacosx-version-min=12.0
+          - target: macos-x86_64
+            runner: macos-26-intel
+            cc: cc -arch x86_64 -mmacosx-version-min=10.13
     runs-on: ${{ matrix.runner }}
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -30,20 +38,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Build a static binary
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
         run: |
-          musl-gcc -static -Os -Wall -Wextra -o te te.c
+          ${{ matrix.cc }} -Os -Wall -Wextra -o te te.c
           strip te
           file te
           ls -l te
       - run: python3 test.py ./te
       - name: Package and upload
         run: |
-          name="te-${TAG#v}-linux-${{ matrix.arch }}"
+          name="te-${TAG#v}-${{ matrix.target }}"
           mkdir "$name"
           install -m 755 te "$name/"
           install -m 644 te.1 LICENSE README.md "$name/"
-          tar --owner=0 --group=0 --numeric-owner -czf "$name.tar.gz" "$name"
-          sha256sum "$name.tar.gz"
+          COPYFILE_DISABLE=1 tar --no-xattrs --owner=0 --group=0 --numeric-owner -czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz"
           gh release upload "$TAG" "$name.tar.gz" --clobber
