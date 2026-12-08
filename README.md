@@ -2,7 +2,7 @@
 
 # te
 
-A terminal text editor in C: one source file, no dependencies.
+A **t**ext **e**ditor for the terminal, in C: one source file, no dependencies.
 On macOS arm64 the binary is 35 KB, it uses about 1.5 MB of memory and
 no CPU while idle.
 

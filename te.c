@@ -1,4 +1,4 @@
-/* te: terminal text editor.
+/* te: text editor.
  * build: cc -Os -Wall -Wextra -o te te.c && strip te
  * usage: te FILE   keys: arrows, Home/End (^A/^E), PgUp/PgDn, ^S save, ^Q quit */
 #include <errno.h>
