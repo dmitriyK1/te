@@ -120,6 +120,11 @@ with tempfile.TemporaryDirectory() as d:
     code, _, _ = run(f, b'\x1b[15~', b'\x1b[31~', b'\x1b[[A', '\x1bф'.encode(), b'\x1b\x1b[C', b'X', SAVE, QUIT)
     assert code == 0 and read(f) == b'aXbc\n', read(f)
 
+    # Up and Down in a row keep the column across a shorter line
+    write(f, b'abcdef\n\nabcdef\n')
+    code, _, _ = run(f, END, DOWN, DOWN, b'X', SAVE, QUIT)
+    assert code == 0 and read(f) == b'abcdef\n\nabcdefX\n', read(f)
+
     # a new file; a 100 KB paste grows the gap buffer; Up keeps the column
     big = b'x' * 100_000
     code, _, usage = run(new, big, ENTER + b'abcdef' + ENTER + b'12', UP, b'X', SAVE, QUIT)
@@ -127,6 +132,11 @@ with tempfile.TemporaryDirectory() as d:
     # Linux keeps the forked Python's peak RSS across exec, so only macOS shows te's own
     rss = f'max RSS {usage.ru_maxrss // 1024} KB, ' if sys.platform == 'darwin' else ''
     print(f'100 KB edit: {rss}CPU {usage.ru_utime + usage.ru_stime:.3f} s')
+
+    # joining the first screen row to the line above it redraws from the start of the joined line
+    write(f, b''.join(b'line%02d\n' % i for i in range(40)))
+    code, out, _ = run(f, resize(11, 40), PGDN, PGDN, PGUP, BS + b'X', QUIT, QUIT)
+    assert code == 0 and b'line09Xline10' in out, out[-500:]
 
     # ^Q with unsaved changes only warns; the second ^Q quits without saving
     before = read(f)

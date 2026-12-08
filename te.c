@@ -14,7 +14,7 @@
 
 /* Gap buffer: the text is b[0,g) followed by b[ge,cap); the cursor is always at g. */
 static char *b, *fn, msg[80];
-static size_t g, ge, cap, top, coff, rows, cols;
+static size_t g, ge, cap, top, coff, rows, cols, goal;
 static int dirty;
 static struct termios orig;
 static volatile sig_atomic_t killed;
@@ -81,16 +81,16 @@ static void ins(int c)
 	dirty = 1;
 }
 
-static void up(void)
+static void up(size_t n) /* n lines up, toward column goal */
 {
-	size_t s = sol(g);
-	if (s) go(tocol(sol(s - 1), width(s, g)));
+	size_t s;
+	while (n-- && (s = sol(g))) go(tocol(sol(s - 1), goal));
 }
 
-static void down(void)
+static void down(size_t n)
 {
-	size_t e = eol(g);
-	if (e < N) go(tocol(e + 1, width(sol(g), g)));
+	size_t e;
+	while (n-- && (e = eol(g)) < N) go(tocol(e + 1, goal));
 }
 
 static void die(const char *s)
@@ -140,7 +140,8 @@ static void draw(void)
 	cols = ws.ws_col;
 
 	size_t y = 0, x = width(sol(g), g);
-	if (g < top) top = sol(g);
+	if (g < top) top = g;
+	top = sol(top); /* edits before top in the same read can leave it inside a line */
 	for (size_t p = top; p < g; p++) y += at(p) == '\n';
 	for (; y >= rows; y--) top = eol(top) + 1;
 	if (x < coff) coff = x;
@@ -251,7 +252,7 @@ int main(int argc, char **argv)
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGWINCH, &sa, NULL);
 
-	for (int quit = 0;;) {
+	for (int quit = 0, vert = 0;;) {
 		draw();
 		fd_set in;
 		FD_ZERO(&in);
@@ -285,6 +286,10 @@ int main(int argc, char **argv)
 				}
 			}
 			if (c != 17) quit = 0;
+			/* Up, Down, PgUp and PgDn in a row aim for the column the first of them started from */
+			int v = c == 256 + 'A' || c == 256 + 'B' || c == 512 + 5 || c == 512 + 6;
+			if (v && !vert) goal = width(sol(g), g);
+			vert = v;
 			*msg = 0;
 			switch (c) {
 			case 17: /* ^Q */
@@ -307,12 +312,12 @@ int main(int argc, char **argv)
 				break;
 			case 256 + 'D': if (g) go(prev(g)); break;
 			case 256 + 'C': if (g < N) go(next(g)); break;
-			case 256 + 'A': up(); break;
-			case 256 + 'B': down(); break;
+			case 256 + 'A': up(1); break;
+			case 256 + 'B': down(1); break;
 			case 1: case 256 + 'H': case 512 + 1: case 512 + 7: go(sol(g)); break;
 			case 5: case 256 + 'F': case 512 + 4: case 512 + 8: go(eol(g)); break;
-			case 512 + 5: for (size_t j = 0; j < rows; j++) up(); break;
-			case 512 + 6: for (size_t j = 0; j < rows; j++) down(); break;
+			case 512 + 5: up(rows); break;
+			case 512 + 6: down(rows); break;
 			case '\r': case '\n': ins('\n'); break;
 			default: if (c == '\t' || (c >= 32 && c < 256)) ins(c);
 			}
